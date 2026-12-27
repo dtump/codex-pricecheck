@@ -12,25 +12,36 @@ from collections import defaultdict
 from pathlib import Path
 
 
-# input, cached input, output — USD per 1M tokens (checked 2026-10-02).
+# input, cached input, output — USD per 1M tokens (checked 2026-12-27).
 # Sources: https://developers.openai.com/api/docs/pricing,
-# https://developers.openai.com/api/docs/models/gpt-6-astra,
-# https://developers.openai.com/api/docs/models/gpt-6.1-sol,
-# https://developers.openai.com/api/docs/models/gpt-6-sol, and
-# https://developers.openai.com/api/docs/models/gpt-6-luna. These are current
-# standard public API prices, not historical invoice prices.
+# https://developers.openai.com/api/docs/deprecations, and the per-model pages
+# under https://developers.openai.com/api/docs/models/ (including
+# gpt-6.3-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6-astra, gpt-6.1-sol,
+# gpt-6-sol, gpt-6-luna, gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna, gpt-5.5,
+# gpt-5.4, gpt-5.2, and gpt-4.1). These are current standard short-context
+# public API prices; long-context (>272K), batch/flex, and fast tiers are not
+# modeled, and these are not historical invoice prices. Pro models do not
+# offer a cached input discount, so their cached rate equals the input rate.
 PRICES = {
+    "gpt-6.3-astra": (8.00, 0.40, 40.00),
+    "gpt-6.2-sol": (2.00, 0.10, 10.00),
+    "gpt-6.1-terra": (1.00, 0.05, 5.00),
+    "gpt-6.2-astra": (8.00, 0.40, 40.00),
     "gpt-6-astra": (10.00, 1.00, 50.00),
     "gpt-6.1-sol": (2.00, 0.10, 10.00),
     "gpt-6-sol": (2.00, 0.20, 10.00),
     "gpt-6-luna": (0.10, 0.01, 0.50),
-    "gpt-5.6-sol": (4.00, 0.40, 20.00),
+    "gpt-5.6-sol": (5.00, 0.50, 30.00),
     "gpt-5.6-terra": (2.00, 0.20, 12.00),
     "gpt-5.6-luna": (0.20, 0.02, 1.20),
     "gpt-5.5": (5.00, 0.50, 30.00),
+    "gpt-5.5-pro": (30.00, 30.00, 180.00),
     "gpt-5.4": (2.50, 0.25, 15.00),
+    "gpt-5.4-pro": (30.00, 30.00, 180.00),
     "gpt-5.4-mini": (0.75, 0.075, 4.50),
+    "gpt-5.4-nano": (0.20, 0.02, 1.25),
     "gpt-5.3-codex": (1.75, 0.175, 14.00),
+    "gpt-5.2-pro": (21.00, 21.00, 168.00),
     "gpt-5.2-codex": (1.75, 0.175, 14.00),
     "gpt-5.2": (1.75, 0.175, 14.00),
     "gpt-5.1-codex-mini": (0.25, 0.025, 2.00),
@@ -43,6 +54,53 @@ PRICES = {
     "gpt-4.1-mini": (0.40, 0.10, 1.60),
     "gpt-4.1-nano": (0.10, 0.025, 0.40),
     "gpt-4.1": (2.00, 0.50, 8.00),
+    "gpt-4o": (2.50, 1.25, 10.00),
+    "gpt-4o-mini": (0.15, 0.075, 0.60),
+    "gpt-6.2-cyber": (40.00, 2.00, 200.00),
+    "gpt-6-cyber": (20.00, 2.00, 100.00),
+    "gpt-5.6-cyber": (12.50, 1.25, 75.00),
+    "gpt-5.5-cyber-preview": (12.50, 1.25, 75.00),
+    "gpt-6-rosalind": (10.00, 1.00, 50.00),
+    "gpt-rosalind-research": (5.00, 0.50, 25.00),
+    "gpt-rosalind-discovery": (5.00, 0.50, 25.00),
+    "gpt-6.3-astra-law": (8.00, 0.40, 40.00),
+    "gpt-6.2-astra-law": (8.00, 0.40, 40.00),
+    "gpt-6-astra-law": (10.00, 1.00, 50.00),
+    "gpt-6.3-astra-healthcare": (8.00, 0.40, 40.00),
+    "gpt-6.2-astra-healthcare": (8.00, 0.40, 40.00),
+    "gpt-6.2-sol-healthcare": (2.00, 0.10, 10.00),
+    "gpt-6-astra-healthcare": (10.00, 1.00, 50.00),
+    "gpt-6.1-sol-healthcare": (2.00, 0.10, 10.00),
+    "gpt-6.1-terra-healthcare": (1.00, 0.05, 5.00),
+    "gpt-6-luna-healthcare": (0.10, 0.01, 0.50),
+    "chat-latest": (5.00, 0.50, 30.00),
+    "gpt-5-search-api": (1.25, 0.125, 10.00),
+}
+
+# Models OpenAI lists as shut down or deprecated (checked 2026-12-27). Pricing
+# is retained so historical session logs can still be estimated. Shut down:
+# gpt-5.2-codex, gpt-5.1-codex-mini, gpt-5.1-codex, gpt-5-codex, gpt-5-mini,
+# gpt-5, codex-mini-latest, gpt-4.1-nano. Deprecated with announced shutdown
+# dates: gpt-5.3-codex, gpt-5.1, gpt-5.4-nano (2027-04-01); gpt-4.1,
+# gpt-4.1-mini, gpt-4o, gpt-4o-mini (2027-01-14); gpt-5.5-cyber-preview
+# (2027-02-01).
+DEPRECATED = {
+    "gpt-5.2-codex",
+    "gpt-5.1-codex-mini",
+    "gpt-5.1-codex",
+    "gpt-5-codex",
+    "gpt-5-mini",
+    "gpt-5",
+    "codex-mini-latest",
+    "gpt-4.1-nano",
+    "gpt-5.3-codex",
+    "gpt-5.1",
+    "gpt-5.4-nano",
+    "gpt-4.1",
+    "gpt-4.1-mini",
+    "gpt-4o",
+    "gpt-4o-mini",
+    "gpt-5.5-cyber-preview",
 }
 
 
@@ -55,12 +113,22 @@ def get_model(record):
     return None
 
 
-def pricing_for(model):
-    """Return prices for a model, including dated API snapshot names."""
+def canonical_model(model):
+    """Match a model, including dated API snapshot names, to a known model."""
     for known_model in sorted(PRICES, key=len, reverse=True):
         if model == known_model or model.startswith(f"{known_model}-"):
-            return PRICES[known_model]
+            return known_model
     return None
+
+
+def pricing_for(model):
+    """Return prices for a model, including dated API snapshot names."""
+    known_model = canonical_model(model)
+    return PRICES[known_model] if known_model else None
+
+
+def is_deprecated(model):
+    return canonical_model(model) in DEPRECATED
 
 
 def main():
@@ -154,7 +222,14 @@ def main():
 
     headers = ("filename", "input", "cached", "output", "model", "pricing")
     display_rows = [
-        (filename, f"{input_tokens:,}", f"{cached:,}", f"{output:,}", model, "unknown" if cost is None else f"${cost:.4f}")
+        (
+            filename,
+            f"{input_tokens:,}",
+            f"{cached:,}",
+            f"{output:,}",
+            f"{model} (deprecated)" if is_deprecated(model) else model,
+            "unknown" if cost is None else f"${cost:.4f}",
+        )
         for filename, input_tokens, cached, output, model, cost in rows
     ]
     total_row = (
